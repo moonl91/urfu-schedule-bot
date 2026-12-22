@@ -6,6 +6,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -18,14 +20,17 @@ public class ScheduleCommands {
             Привет! Я показываю расписание академических групп УрФУ.
 
             /find_group РИ-16 — найти группу
+            /today РИ-160901 — пары на сегодня
             /help — показать команды
 
-            Для поиска введи хотя бы 3 символа.""";
+            Для поиска введи хотя бы 3 символа. Время екатеринбургское.""";
 
     private final UrfuClient client;
+    private final Clock clock;
 
-    public ScheduleCommands(UrfuClient client) {
+    public ScheduleCommands(UrfuClient client, Clock clock) {
         this.client = client;
+        this.clock = clock;
     }
 
     public String answer(String text, String botName) {
@@ -42,11 +47,14 @@ public class ScheduleCommands {
         if (command.equals("/start") || command.equals("/help")) {
             return HELP;
         }
-        if (!command.equals("/find_group")) {
+        if (!command.equals("/find_group") && !command.equals("/today")) {
             return "Не знаю такую команду. Напиши /help.";
         }
 
         String query = parts.length == 2 ? parts[1].strip() : "";
+        if (query.isBlank() && !command.equals("/find_group")) {
+            return "Укажи полное название группы. Например, " + command + " РИ-160901";
+        }
         if (query.length() < 3 || query.length() > 100 || query.chars().anyMatch(Character::isISOControl)) {
             return "Введи от 3 до 100 символов в одной строке. Например, /find_group РИ-16";
         }
@@ -55,11 +63,26 @@ public class ScheduleCommands {
             if (groups.isEmpty()) {
                 return "Группа не найдена. Проверь название или попробуй /find_group РИ-16.";
             }
-            return suggestions(groups, query);
+            if (command.equals("/find_group")) {
+                return suggestions(groups, query);
+            }
+            List<Group> exact = groups.stream()
+                    .filter(group -> group.title().equalsIgnoreCase(query))
+                    .toList();
+            if (exact.size() != 1) {
+                return "Укажи полное название одной группы.\n" + suggestions(groups, query);
+            }
+            return schedule(exact.get(0));
         } catch (IOException e) {
             log.warn("Не удалось получить данные УрФУ ({})", e.getClass().getSimpleName());
             return "Расписание УрФУ временно недоступно. Попробуй ещё раз позже.";
         }
+    }
+
+    private String schedule(Group group) throws IOException {
+        LocalDate today = LocalDate.now(clock);
+        var lessons = client.getLessons(group.id(), today, today);
+        return ScheduleFormatter.format(group.title(), today, today, lessons);
     }
 
     private String suggestions(List<Group> groups, String query) {
@@ -73,7 +96,8 @@ public class ScheduleCommands {
         if (groups.size() > MAX_GROUPS) {
             result.append("\nПоказаны первые ").append(MAX_GROUPS).append(". Уточни запрос.");
         }
-        return result.toString();
+        return result.append("\nРасписание: /today ").append(groups.size() == 1
+                ? groups.get(0).title() : "НАЗВАНИЕ_ГРУППЫ").toString();
     }
 
     private int rank(String title, String query) {
