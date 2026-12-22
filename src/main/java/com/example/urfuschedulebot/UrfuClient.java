@@ -14,6 +14,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 
 @Component
@@ -24,6 +26,19 @@ public class UrfuClient {
                 throw new IllegalArgumentException("Некорректные данные группы");
             }
         }
+    }
+
+    public record Lesson(LocalDate date, LocalTime timeBegin, LocalTime timeEnd,
+                         String title, String loadType, String auditoryTitle,
+                         String auditoryLocation, String teacherName) {
+        public Lesson {
+            if (date == null || timeBegin == null || timeEnd == null || title == null || title.isBlank()) {
+                throw new IllegalArgumentException("Не указаны дата, время или название занятия");
+            }
+        }
+    }
+
+    private record Schedule(Group group, List<Lesson> events) {
     }
 
     private final URI baseUri;
@@ -53,6 +68,16 @@ public class UrfuClient {
             }
         }
         return List.of(groups);
+    }
+
+    public List<Lesson> getLessons(long groupId, LocalDate from, LocalDate to) throws IOException {
+        String path = "groups/" + groupId + "/schedule?date_gte=" + from + "&date_lte=" + to;
+        Schedule schedule = get(path, Schedule.class);
+        if (schedule.group() == null || schedule.group().id() != groupId
+                || schedule.events() == null || schedule.events().contains(null)) {
+            throw new IOException("Некорректный ответ сервиса расписания");
+        }
+        return List.copyOf(schedule.events());
     }
 
     private <T> T get(String path, Class<T> type) throws IOException {
