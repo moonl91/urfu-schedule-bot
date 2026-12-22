@@ -1,0 +1,81 @@
+package com.example.urfuschedulebot;
+
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+
+@Component
+public class UrfuClient {
+    public record Group(long id, String title) {
+        public Group {
+            if (id <= 0 || title == null || title.isBlank()) {
+                throw new IllegalArgumentException("Некорректные данные группы");
+            }
+        }
+    }
+
+    private final URI baseUri;
+    private final HttpClient http = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(4))
+            .build();
+    private final ObjectMapper json = JsonMapper.builder()
+            .addModule(new JavaTimeModule())
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .build();
+
+    public UrfuClient() {
+        this(URI.create("https://urfu.ru/api/v2/schedule/"));
+    }
+
+    UrfuClient(URI baseUri) {
+        this.baseUri = baseUri;
+    }
+
+    public List<Group> findGroups(String query) throws IOException {
+        String search = URLEncoder.encode(query, StandardCharsets.UTF_8);
+        Group[] groups = get("groups?search=" + search, Group[].class);
+        for (Group group : groups) {
+            if (group == null) {
+                throw new IOException("Пустая запись в списке групп");
+            }
+        }
+        return List.of(groups);
+    }
+
+    private <T> T get(String path, Class<T> type) throws IOException {
+        HttpRequest request = HttpRequest.newBuilder(baseUri.resolve(path))
+                .timeout(Duration.ofSeconds(8))
+                .header("Accept", "application/json")
+                .header("User-Agent", "UrFU-Schedule-Bot/1.0 (student project)")
+                .GET()
+                .build();
+
+        try {
+            HttpResponse<byte[]> response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            if (response.statusCode() != 200) {
+                throw new IOException("Сервис УрФУ вернул HTTP " + response.statusCode());
+            }
+            T result = json.readValue(response.body(), type);
+            if (result == null) {
+                throw new IOException("Пустой ответ сервиса УрФУ");
+            }
+            return result;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Запрос расписания прерван", e);
+        }
+    }
+}
