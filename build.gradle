@@ -8,10 +8,9 @@ group = 'com.example'
 version = '0.0.1-SNAPSHOT'
 description = 'urfu-schedule-bot'
 
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(17)
-    }
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
 }
 
 repositories {
