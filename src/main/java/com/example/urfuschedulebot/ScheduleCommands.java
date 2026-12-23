@@ -9,6 +9,9 @@ import java.io.IOException;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.time.temporal.TemporalAdjusters;
 import java.util.Comparator;
 import java.util.List;
@@ -19,17 +22,23 @@ import java.util.Set;
 public class ScheduleCommands {
     private static final Logger log = LoggerFactory.getLogger(ScheduleCommands.class);
     private static final int MAX_GROUPS = 10;
-    private static final Set<String> SCHEDULE_COMMANDS = Set.of("/today", "/tomorrow", "/week");
+    private static final Set<String> SCHEDULE_COMMANDS = Set.of("/today", "/tomorrow", "/week", "/date");
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd.MM.uuuu")
+            .withResolverStyle(ResolverStyle.STRICT);
+    static final String DATE_HINT = "Укажи существующую дату в формате ДД.ММ.ГГГГ. "
+            + "Например, /date 25.12.2026 РИ-250901.";
     private static final String HELP = """
             Привет! Я показываю расписание академических групп УрФУ.
 
-            /find_group РИ-16 — найти группу
-            /today РИ-160901 — пары на сегодня
-            /tomorrow РИ-160901 — пары на завтра
-            /week РИ-160901 — текущая неделя с понедельника по воскресенье
+            /find_group РИ-25 — найти группу
+            /today Фт-160005 — пары на сегодня
+            /tomorrow Фт-160005 — пары на завтра
+            /week РИ-250901 — текущая неделя с понедельника по воскресенье
+            /date 25.12.2026 РИ-250901 — расписание на конкретную дату
             /help — показать команды
 
-            Для поиска введи хотя бы 3 символа. Время екатеринбургское.""";
+            Для поиска введи хотя бы 3 символа. Время екатеринбургское.
+            Индивидуальное расписание смотри в личном кабинете УрФУ.""";
 
     private final UrfuClient client;
     private final Clock clock;
@@ -39,17 +48,30 @@ public class ScheduleCommands {
         this.clock = clock;
     }
 
-    public String answer(String text, String botName) {
-        String[] parts = text.strip().split("(?U)\\s+", 2);
-        String command = parts[0].toLowerCase(Locale.ROOT);
-        int at = command.indexOf('@');
-        if (at >= 0 && command.startsWith("/")) {
-            if (!command.substring(at + 1).equalsIgnoreCase(botName)) {
-                return "";
+    record Command(String name, String arguments) {
+        static Command parse(String text, String botName) {
+            String[] parts = text.strip().split("(?U)\\s+", 2);
+            String name = parts[0].toLowerCase(Locale.ROOT);
+            int at = name.indexOf('@');
+            if (at >= 0 && name.startsWith("/")) {
+                if (!name.substring(at + 1).equalsIgnoreCase(botName)) {
+                    return new Command("", "");
+                }
+                name = name.substring(0, at);
             }
-            command = command.substring(0, at);
+            return new Command(name, parts.length == 2 ? parts[1].strip() : "");
         }
+    }
 
+    public String answer(String text, String botName) {
+        return answer(Command.parse(text, botName), "");
+    }
+
+    String answer(Command request, String savedGroup) {
+        String command = request.name();
+        if (command.isEmpty()) {
+            return "";
+        }
         if (command.equals("/start") || command.equals("/help")) {
             return HELP;
         }
@@ -57,17 +79,32 @@ public class ScheduleCommands {
             return "Не знаю такую команду. Напиши /help.";
         }
 
-        String query = parts.length == 2 ? parts[1].strip() : "";
+        String argument = request.arguments();
+        LocalDate date = null;
+        if (command.equals("/date")) {
+            String[] parts = argument.split("(?U)\\s+", 2);
+            try {
+                date = LocalDate.parse(parts[0], DATE);
+                if (date.getYear() < 1 || date.getYear() > 9999) {
+                    return DATE_HINT;
+                }
+            } catch (DateTimeParseException e) {
+                return DATE_HINT;
+            }
+            argument = parts.length == 2 ? parts[1].strip() : "";
+        }
+        String query = argument.isBlank() && SCHEDULE_COMMANDS.contains(command) ? savedGroup : argument;
         if (query.isBlank() && !command.equals("/find_group")) {
-            return "Укажи полное название группы. Например, " + command + " РИ-160901";
+            String example = command.equals("/date") ? "/date 25.12.2026" : command;
+            return "Укажи полное название группы. Например, " + example + " РИ-250901";
         }
         if (query.length() < 3 || query.length() > 100 || query.chars().anyMatch(Character::isISOControl)) {
-            return "Введи от 3 до 100 символов в одной строке. Например, /find_group РИ-16";
+            return "Введи от 3 до 100 символов в одной строке. Например, /find_group РИ-25";
         }
         try {
             List<Group> groups = client.findGroups(query);
             if (groups.isEmpty()) {
-                return "Группа не найдена. Проверь название или попробуй /find_group РИ-16.";
+                return "Группа не найдена. Проверь название или попробуй /find_group РИ-25.";
             }
             if (command.equals("/find_group")) {
                 return suggestions(groups, query);
@@ -78,16 +115,17 @@ public class ScheduleCommands {
             if (exact.size() != 1) {
                 return "Укажи полное название одной группы.\n" + suggestions(groups, query);
             }
-            return schedule(exact.get(0), command);
+            return schedule(exact.get(0), command, date);
         } catch (IOException e) {
             log.warn("Не удалось получить данные УрФУ ({})", e.getClass().getSimpleName());
             return "Расписание УрФУ временно недоступно. Попробуй ещё раз позже.";
         }
     }
 
-    private String schedule(Group group, String command) throws IOException {
+    private String schedule(Group group, String command, LocalDate date) throws IOException {
         LocalDate today = LocalDate.now(clock);
         LocalDate from = switch (command) {
+            case "/date" -> date;
             case "/tomorrow" -> today.plusDays(1);
             case "/week" -> today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
             default -> today;
