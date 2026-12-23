@@ -7,7 +7,10 @@ import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.objects.Chat;
 import org.telegram.telegrambots.meta.api.objects.Message;
 import org.telegram.telegrambots.meta.api.objects.Update;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.ReplyKeyboardMarkup;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -66,6 +69,40 @@ class ScheduleBotTest {
             assertTrue(part.length() <= 4096);
             assertFalse(Character.isHighSurrogate(part.charAt(part.length() - 1)));
         }
+    }
+
+    @Test
+    void sendsKeyboardOnlyWithLastPartInPrivateChat() throws TelegramApiException {
+        var menu = mock(GroupMenu.class);
+        var withMenu = spy(new ScheduleBot("test_bot", "test-only", commands, menu));
+        doReturn(new Message()).when(withMenu).execute(any(SendMessage.class));
+        when(menu.reply(123L, "Сегодня", "test_bot"))
+                .thenReturn(MenuPage.home("я".repeat(4500), "РИ-250901"));
+        withMenu.onUpdateReceived(update("private", "Сегодня"));
+
+        var sent = ArgumentCaptor.forClass(SendMessage.class);
+        verify(withMenu, times(2)).execute(sent.capture());
+        assertNull(sent.getAllValues().get(0).getReplyMarkup());
+        var keyboard = assertInstanceOf(ReplyKeyboardMarkup.class, sent.getValue().getReplyMarkup());
+        assertTrue(keyboard.getResizeKeyboard());
+        assertEquals(List.of("Сегодня", "Завтра"), keyboard.getKeyboard().get(0).stream()
+                .map(button -> button.getText()).toList());
+        verifyNoInteractions(commands);
+    }
+
+    @Test
+    void groupChatDoesNotUsePersonalPreferencesOrKeyboard() throws TelegramApiException {
+        var menu = mock(GroupMenu.class);
+        var withMenu = spy(new ScheduleBot("test_bot", "test-only", commands, menu));
+        doReturn(new Message()).when(withMenu).execute(any(SendMessage.class));
+        when(commands.answer("/today", "test_bot")).thenReturn("Укажи название группы");
+        withMenu.onUpdateReceived(update("group", "Сегодня"));
+        withMenu.onUpdateReceived(update("group", "/today"));
+        var sent = ArgumentCaptor.forClass(SendMessage.class);
+        verify(withMenu).execute(sent.capture());
+        assertEquals("Укажи название группы", sent.getValue().getText());
+        assertNull(sent.getValue().getReplyMarkup());
+        verifyNoInteractions(menu);
     }
 
     private Update update(String chatType, String text) {
