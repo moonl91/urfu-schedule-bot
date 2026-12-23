@@ -56,6 +56,38 @@ class UrfuClientTest {
     }
 
     @Test
+    void loadsInstitutesAndSchoolsWithParentIds() throws IOException {
+        respond(200, """
+                [{"id":1,"title":"УрФУ","parentId":null},
+                 {"id":78,"title":"ИРИТ-РтФ","parentId":1},
+                 {"id":62386,"title":"ШБ","parentId":78}]
+                """);
+        var divisions = client.getDivisions();
+        assertEquals("/divisions", requestPath);
+        assertNull(divisions.get(0).parentId());
+        assertEquals(new UrfuClient.Division(62386, 78L, "ШБ"), divisions.get(2));
+    }
+
+    @Test
+    void requestsGroupsForOneCourseAndDivision() throws IOException {
+        respond(200, """
+                [{"id":64236,"divisionId":62386,"course":2,"title":"РИ-250901"}]
+                """);
+        assertEquals(List.of(new UrfuClient.Group(64236, "РИ-250901")), client.getGroups(62386, 2));
+        assertEquals("/divisions/62386/groups?course=2", requestPath);
+    }
+
+    @Test
+    void rejectsBrokenCatalogsAndInvalidParameters() {
+        respond(200, "[null]");
+        assertThrows(IllegalArgumentException.class, () -> client.getGroups(0, 1));
+        assertThrows(IllegalArgumentException.class, () -> client.getGroups(78, -1));
+        assertNull(requestPath);
+        assertThrows(IOException.class, client::getDivisions);
+        assertThrows(IOException.class, () -> client.getGroups(78, 1));
+    }
+
+    @Test
     void readsScheduleWithInclusiveDatesAndOptionalFields() throws IOException {
         respond(200, """
                 {"group":{"id":42,"title":"РИ-160901"}, "events":[
