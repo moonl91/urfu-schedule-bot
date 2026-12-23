@@ -119,6 +119,40 @@ class ScheduleCommandsTest {
         assertTrue(answer("/today " + NAME).contains("временно недоступно"));
     }
 
+    @Test
+    void acceptsLeapDaysAndShowsTheYearAndTrackWarning() throws IOException {
+        var day = LocalDate.of(2028, 2, 29);
+        when(client.findGroups(NAME)).thenReturn(List.of(GROUP));
+        when(client.getLessons(42, day, day)).thenReturn(List.of(lesson(day, 12, "Математика")));
+        String reply = answer("/date@test_bot 29.02.2028 " + NAME);
+        assertTrue(reply.contains("29 февраля 2028"));
+        assertTrue(reply.contains("12:00–13:00  Математика"));
+        assertTrue(reply.contains("индивидуальной траектории"));
+    }
+
+    @Test
+    void rejectsMissingOrImpossibleDatesBeforeSearching() {
+        for (String bad : List.of("", "29.02.2027", "31.04.2026", "00.01.2026", "2.3.26", "01.01.0000")) {
+            assertTrue(answer("/date " + bad + " " + NAME).contains("ДД.ММ.ГГГГ"));
+        }
+        assertTrue(answer("/date 25.12.2026").contains("полное название"));
+        assertTrue(answer("/date@other_bot 25.12.2026 " + NAME).isBlank());
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void usesSavedGroupOnlyWhenNoGroupWasSpecified() throws IOException {
+        when(client.findGroups(NAME)).thenReturn(List.of(GROUP));
+        var day = LocalDate.of(2026, 12, 25);
+        String reply = commands.answer(new ScheduleCommands.Command("/date", "25.12.2026"), NAME);
+        verify(client).getLessons(42, day, day);
+        assertTrue(reply.contains("Занятий в расписании нет"));
+        assertTrue(reply.contains("индивидуальной траектории"));
+        commands.answer(new ScheduleCommands.Command("/today", "Фт-160005"), NAME);
+        verify(client).findGroups("Фт-160005");
+        assertTrue(commands.answer(new ScheduleCommands.Command("/find_group", ""), NAME).contains("от 3"));
+    }
+
     private Lesson lesson(LocalDate date, int hour, String title) {
         return new Lesson(date, LocalTime.of(hour, 0), LocalTime.of(hour + 1, 0),
                 title, "лекция", "Т-101", null, null);
