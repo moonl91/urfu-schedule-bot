@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -82,5 +83,44 @@ class GroupMenuTest {
         assertEquals(GROUP, preferences.get(1));
         assertTrue(buttons(send("/forget")).contains("Выбрать группу"));
         assertTrue(preferences.get(1).isEmpty());
+    }
+
+    @Test
+    void paginatesInstitutesAndGroupsWithoutRepeatingNetworkCalls() throws IOException {
+        List<Institute> institutes = IntStream.rangeClosed(1, 9)
+                .mapToObj(i -> new Institute("Институт " + i, List.of((long) i))).toList();
+        List<String> groups = IntStream.rangeClosed(1, 17).mapToObj(i -> "Группа " + i).toList();
+        when(catalog.institutes()).thenReturn(institutes);
+        when(catalog.groups(institutes.get(8), 1)).thenReturn(groups);
+        assertFalse(buttons(send("/group@test_bot")).contains("Институт 9"));
+        assertTrue(buttons(send(MenuPage.NEXT)).contains("Институт 9"));
+        send("Институт 9");
+        assertTrue(buttons(send("1 курс")).contains("Группа 8"));
+        assertTrue(buttons(send(MenuPage.NEXT)).contains("Группа 9"));
+        assertTrue(buttons(send(MenuPage.PREVIOUS)).contains("Группа 1"));
+        send(MenuPage.NEXT);
+        var last = buttons(send(MenuPage.NEXT));
+        assertTrue(last.contains("Группа 17"));
+        assertFalse(last.contains(MenuPage.NEXT));
+        assertTrue(buttons(send(MenuPage.BACK)).contains("1 курс"));
+        assertTrue(buttons(send(MenuPage.BACK)).contains("Институт 1"));
+        verify(catalog).institutes();
+        verify(catalog).groups(institutes.get(8), 1);
+    }
+
+    @Test
+    void preservesPreviousChoiceOnFailureOrCancellation() throws IOException {
+        preferences.save(1, "Фт-160005");
+        when(catalog.groups(INSTITUTE, 3)).thenThrow(new IOException());
+        send("Сменить группу");
+        send(INSTITUTE.title());
+        assertTrue(send("6 курс").text().contains("групп нет"));
+        assertTrue(send("3 курс").text().contains("временно недоступен"));
+        send("2 курс");
+        assertTrue(send("Отмена").text().contains("Фт-160005"));
+        assertEquals("Фт-160005", preferences.get(1));
+        when(catalog.institutes()).thenThrow(new IOException());
+        assertTrue(send("/group").text().contains("временно недоступен"));
+        assertEquals("Фт-160005", preferences.get(1));
     }
 }
