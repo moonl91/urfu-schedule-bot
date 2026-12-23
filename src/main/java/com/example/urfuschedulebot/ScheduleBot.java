@@ -1,4 +1,5 @@
 package com.example.urfuschedulebot;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.telegram.telegrambots.bots.TelegramLongPollingBot;
@@ -9,42 +10,38 @@ import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 @Service
 public class ScheduleBot extends TelegramLongPollingBot {
 
-    @Value("${telegram.botName}")
-    private String botName;
+    private final String botName;
+    private final ScheduleCommands commands;
 
-    @Value("${telegram.token}")
-    private String token;
+    public ScheduleBot(@Value("${telegram.botName}") String botName,
+                       @Value("${telegram.token}") String token,
+                       ScheduleCommands commands) {
+        super(token);
+        this.botName = botName;
+        this.commands = commands;
+    }
 
     @Override
-    public String getBotUsername() { return botName; }
-
-    @Override
-    public String getBotToken() { return token; }
+    public String getBotUsername() {
+        return botName;
+    }
 
     @Override
     public void onUpdateReceived(Update update) {
-        if (!update.hasMessage() || !update.getMessage().hasText()) return;
-
-        Long chatId = update.getMessage().getChatId();
-        String text = update.getMessage().getText().trim();
-
-        String reply;
-        if (text.equals("/start")) {
-            reply = "Привет! Я бот расписания УрФУ.\n" +
-                    "Команды:\n" +
-                    "/find_group РИ — поиск группы\n" +
-                    "/today РИ-210001 — расписание на сегодня";
-        } else if (text.startsWith("/find_group")) {
-            String query = text.replace("/find_group", "").trim();
-            reply = "Ищу группу: " + query + " (пока заглушка)";
-        } else if (text.startsWith("/today")) {
-            String group = text.replace("/today", "").trim();
-            reply = "Расписание для " + group + " (пока заглушка)";
-        } else {
-            reply = "Не понял. Напиши /start";
+        if (!update.hasMessage()) {
+            return;
         }
 
-        sendMessage(chatId, reply);
+        var message = update.getMessage();
+        if (!message.isUserMessage() && (!message.hasText() || !message.getText().startsWith("/"))) {
+            return;
+        }
+        String reply = message.hasText()
+                ? commands.answer(message.getText(), botName)
+                : "Я понимаю текстовые команды. Напиши /help.";
+        if (!reply.isBlank()) {
+            sendMessage(message.getChatId(), reply);
+        }
     }
 
     private void sendMessage(Long chatId, String text) {
