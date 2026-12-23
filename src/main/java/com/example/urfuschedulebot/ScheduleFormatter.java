@@ -11,8 +11,11 @@ import java.util.Locale;
 
 final class ScheduleFormatter {
     private static final DateTimeFormatter DAY =
-            DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.forLanguageTag("ru"));
+            DateTimeFormatter.ofPattern("EEEE, d MMMM uuuu", Locale.forLanguageTag("ru"));
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
+
+    private static final String NOTICE = "\n\nЭто расписание академической группы. "
+            + "Занятия по индивидуальной траектории уточняй в личном кабинете УрФУ.";
 
     private ScheduleFormatter() {
     }
@@ -28,7 +31,7 @@ final class ScheduleFormatter {
             period += " — " + DAY.format(to);
         }
         if (ordered.isEmpty()) {
-            return group + " · " + period + "\nЗанятий в расписании нет.";
+            return group + " · " + period + "\nЗанятий в расписании нет." + NOTICE;
         }
 
         StringBuilder result = new StringBuilder(group);
@@ -40,7 +43,7 @@ final class ScheduleFormatter {
             }
             result.append("\n").append(formatLesson(lesson));
         }
-        return result.toString();
+        return result.append(NOTICE).toString();
     }
 
     private static String formatLesson(Lesson lesson) {
