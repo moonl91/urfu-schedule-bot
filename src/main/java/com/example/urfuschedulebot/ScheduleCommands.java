@@ -7,20 +7,26 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.temporal.TemporalAdjusters;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 @Service
 public class ScheduleCommands {
     private static final Logger log = LoggerFactory.getLogger(ScheduleCommands.class);
     private static final int MAX_GROUPS = 10;
+    private static final Set<String> SCHEDULE_COMMANDS = Set.of("/today", "/tomorrow", "/week");
     private static final String HELP = """
             Привет! Я показываю расписание академических групп УрФУ.
 
             /find_group РИ-16 — найти группу
             /today РИ-160901 — пары на сегодня
+            /tomorrow РИ-160901 — пары на завтра
+            /week РИ-160901 — текущая неделя с понедельника по воскресенье
             /help — показать команды
 
             Для поиска введи хотя бы 3 символа. Время екатеринбургское.""";
@@ -47,7 +53,7 @@ public class ScheduleCommands {
         if (command.equals("/start") || command.equals("/help")) {
             return HELP;
         }
-        if (!command.equals("/find_group") && !command.equals("/today")) {
+        if (!command.equals("/find_group") && !SCHEDULE_COMMANDS.contains(command)) {
             return "Не знаю такую команду. Напиши /help.";
         }
 
@@ -72,17 +78,23 @@ public class ScheduleCommands {
             if (exact.size() != 1) {
                 return "Укажи полное название одной группы.\n" + suggestions(groups, query);
             }
-            return schedule(exact.get(0));
+            return schedule(exact.get(0), command);
         } catch (IOException e) {
             log.warn("Не удалось получить данные УрФУ ({})", e.getClass().getSimpleName());
             return "Расписание УрФУ временно недоступно. Попробуй ещё раз позже.";
         }
     }
 
-    private String schedule(Group group) throws IOException {
+    private String schedule(Group group, String command) throws IOException {
         LocalDate today = LocalDate.now(clock);
-        var lessons = client.getLessons(group.id(), today, today);
-        return ScheduleFormatter.format(group.title(), today, today, lessons);
+        LocalDate from = switch (command) {
+            case "/tomorrow" -> today.plusDays(1);
+            case "/week" -> today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+            default -> today;
+        };
+        LocalDate to = command.equals("/week") ? from.plusDays(6) : from;
+        var lessons = client.getLessons(group.id(), from, to);
+        return ScheduleFormatter.format(group.title(), from, to, lessons);
     }
 
     private String suggestions(List<Group> groups, String query) {
