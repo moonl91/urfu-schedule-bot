@@ -20,6 +20,14 @@ import java.util.List;
 
 @Component
 public class UrfuClient {
+    public record Division(long id, Long parentId, String title) {
+        public Division {
+            if (id <= 0 || title == null || title.isBlank()) {
+                throw new IllegalArgumentException("Некорректные данные подразделения");
+            }
+        }
+    }
+
     public record Group(long id, String title) {
         public Group {
             if (id <= 0 || title == null || title.isBlank()) {
@@ -61,13 +69,28 @@ public class UrfuClient {
 
     public List<Group> findGroups(String query) throws IOException {
         String search = URLEncoder.encode(query, StandardCharsets.UTF_8);
-        Group[] groups = get("groups?search=" + search, Group[].class);
-        for (Group group : groups) {
-            if (group == null) {
-                throw new IOException("Пустая запись в списке групп");
+        return checkedList(get("groups?search=" + search, Group[].class));
+    }
+
+    public List<Division> getDivisions() throws IOException {
+        return checkedList(get("divisions", Division[].class));
+    }
+
+    public List<Group> getGroups(long divisionId, int course) throws IOException {
+        if (divisionId <= 0 || course <= 0) {
+            throw new IllegalArgumentException("Нужны подразделение и курс");
+        }
+        String path = "divisions/" + divisionId + "/groups?course=" + course;
+        return checkedList(get(path, Group[].class));
+    }
+
+    private static <T> List<T> checkedList(T[] items) throws IOException {
+        for (T item : items) {
+            if (item == null) {
+                throw new IOException("Пустая запись в ответе УрФУ");
             }
         }
-        return List.of(groups);
+        return List.of(items);
     }
 
     public List<Lesson> getLessons(long groupId, LocalDate from, LocalDate to) throws IOException {
