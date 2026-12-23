@@ -1,5 +1,7 @@
 package com.example.urfuschedulebot;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.telegram.telegrambots.bots.TelegramLongPollingBot;
@@ -7,8 +9,13 @@ import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 
+import java.util.ArrayList;
+import java.util.List;
+
 @Service
 public class ScheduleBot extends TelegramLongPollingBot {
+    private static final Logger log = LoggerFactory.getLogger(ScheduleBot.class);
+    private static final int MESSAGE_LIMIT = 4096;
 
     private final String botName;
     private final ScheduleCommands commands;
@@ -45,13 +52,35 @@ public class ScheduleBot extends TelegramLongPollingBot {
     }
 
     private void sendMessage(Long chatId, String text) {
-        SendMessage msg = new SendMessage();
-        msg.setChatId(chatId.toString());
-        msg.setText(text);
-        try {
-            execute(msg);
-        } catch (TelegramApiException e) {
-            e.printStackTrace();
+        for (String part : splitMessage(text)) {
+            if (part.isBlank()) {
+                continue;
+            }
+            SendMessage msg = new SendMessage(chatId.toString(), part);
+            try {
+                execute(msg);
+            } catch (TelegramApiException e) {
+                log.warn("Telegram не принял сообщение ({})", e.getClass().getSimpleName());
+                return;
+            }
         }
+    }
+
+    static List<String> splitMessage(String text) {
+        List<String> parts = new ArrayList<>();
+        int start = 0;
+        while (text.length() - start > MESSAGE_LIMIT) {
+            int end = start + MESSAGE_LIMIT;
+            int lineBreak = text.lastIndexOf('\n', end - 1);
+            if (lineBreak >= start) {
+                end = lineBreak + 1;
+            } else if (Character.isHighSurrogate(text.charAt(end - 1))) {
+                end--;
+            }
+            parts.add(text.substring(start, end));
+            start = end;
+        }
+        parts.add(text.substring(start));
+        return parts;
     }
 }
